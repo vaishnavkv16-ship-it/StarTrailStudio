@@ -1888,7 +1888,7 @@ QToolTip { background:#111a40; color:#ffffff; border:1px solid #f4b942; padding:
 QGroupBox { border:1px solid #243060; border-radius:10px; margin-top:16px; padding:14px 10px 10px 10px;
             font-weight:bold; color:#ffd88a; }
 QGroupBox::title { subcontrol-origin:margin; left:14px; padding:0 8px; }
-QPushButton { background:#1a2552; border:1px solid #2f3f85; border-radius:8px; padding:7px 12px; }
+QPushButton { background:#1a2552; border:1px solid #2f3f85; border-radius:8px; padding:9px 12px; min-height:18px; }
 QPushButton:hover { background:#24357a; }
 QPushButton:disabled { color:#6a7399; background:#121a3a; border-color:#1d2750; }
 QPushButton#primary { background:#f4b942; color:#1a1300; font-weight:bold; font-size:14px;
@@ -1926,6 +1926,7 @@ QPushButton#navbtn { background:transparent; border:1px solid #243060; border-ra
                      padding:6px 14px; color:#c7cfea; font-weight:normal; }
 QPushButton#navbtn:hover { background:#141c3d; border-color:#3a4a90; }
 QLabel#navactive { background:#2548c8; color:#ffffff; border-radius:8px; padding:6px 14px; font-weight:bold; }
+QLabel#toolHeading { color:#ffd88a; font-weight:bold; font-size:15px; padding-bottom:4px; }
 """
 
 
@@ -2334,8 +2335,12 @@ class MainWindow(QtWidgets.QMainWindow):
         rv2.addWidget(self.recent_list); rv2.addWidget(clear_recent)
         self.load_recent()
 
-        left_col = QtWidgets.QWidget(); lcv = QtWidgets.QVBoxLayout(left_col); lcv.setContentsMargins(0, 0, 0, 0)
+        photos.setMinimumHeight(260)
+        left_inner = QtWidgets.QWidget(); lcv = QtWidgets.QVBoxLayout(left_inner); lcv.setContentsMargins(0, 0, 4, 0)
         lcv.addWidget(photos, 1); lcv.addWidget(quick); lcv.addWidget(recent_box)
+        left_col = QtWidgets.QScrollArea(); left_col.setWidget(left_inner); left_col.setWidgetResizable(True)
+        left_col.setFrameShape(QtWidgets.QFrame.NoFrame)
+        left_col.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
 
         # ================= centre: preview =================
         self.preview = PreviewLabel()
@@ -2372,6 +2377,15 @@ class MainWindow(QtWidgets.QMainWindow):
         # ================= right: create =================
         tabs = QtWidgets.QTabWidget()
         self.tabs = tabs
+        tabs.tabBar().hide()               # navigation is via the Quick tools sidebar (room for 5+ tools)
+        self.tool_heading = QtWidgets.QLabel()
+        self.tool_heading.setObjectName("toolHeading")
+        TOOL_NAMES = ["⭐ Star trails / Comet", "⚬ Dotted trails", "🎞 Timelapse", "☄ Meteors", "🌌 Sky stack"]
+
+        def _update_tool_heading(i):
+            if 0 <= i < len(TOOL_NAMES):
+                self.tool_heading.setText(TOOL_NAMES[i])
+        tabs.currentChanged.connect(_update_tool_heading)
         tabs.setUsesScrollButtons(False)
 
         def scroll(widget):
@@ -2502,7 +2516,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # ---- meteors tab
         mt = QtWidgets.QWidget(); mf = QtWidgets.QFormLayout(mt); mf.setVerticalSpacing(8)
         mf.addRow(note("Finds shooting stars: short, bright streaks that show up in only one or two frames. "
-                       "First click Find meteors, then use the buttons below."))
+                       "First click Find meteors, then check the list below - planes and satellites can still "
+                       "slip through, so untick anything that isn't really a meteor before exporting or combining."))
         self.m_sens = QtWidgets.QSlider(QtCore.Qt.Horizontal); self.m_sens.setRange(1, 10); self.m_sens.setValue(5)
         self.m_sens.setToolTip("Higher finds fainter meteors but may add false detections")
         self.m_len = QtWidgets.QSpinBox(); self.m_len.setRange(10, 400); self.m_len.setValue(30); self.m_len.setSuffix(" px")
@@ -2515,8 +2530,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.b_find.clicked.connect(self.run_meteor_search)
         self.m_summary = QtWidgets.QLabel("No search yet."); self.m_summary.setObjectName("muted"); self.m_summary.setWordWrap(True)
         self.meteor_list = QtWidgets.QListWidget(); self.meteor_list.setMinimumHeight(90); self.meteor_list.setMaximumHeight(130)
+        self.meteor_list.setToolTip("Tick the ones that are real meteors. Click a row (not the checkbox) to see "
+                                    "it highlighted on the photo. Unticked ones are ignored everywhere below.")
         self.meteor_list.currentItemChanged.connect(self.show_meteor)
-        self.b_m_tick = QtWidgets.QPushButton("Tick only meteor frames"); self.b_m_tick.clicked.connect(self.tick_meteor_frames)
+        self.meteor_list.itemChanged.connect(self.meteor_selection_changed)
+        self.b_m_all = QtWidgets.QPushButton("Select all"); self.b_m_all.clicked.connect(lambda: self.set_meteor_checks(True))
+        self.b_m_none = QtWidgets.QPushButton("Select none"); self.b_m_none.clicked.connect(lambda: self.set_meteor_checks(False))
+        m_sel_row = QtWidgets.QHBoxLayout(); m_sel_row.addWidget(self.b_m_all); m_sel_row.addWidget(self.b_m_none)
+        self.b_m_tick = QtWidgets.QPushButton("Tick only selected-meteor frames"); self.b_m_tick.clicked.connect(self.tick_meteor_frames)
         self.b_m_export = QtWidgets.QPushButton("Export meteor photos…"); self.b_m_export.clicked.connect(self.export_meteors)
         self.b_m_pic = QtWidgets.QPushButton("Save meteors-only picture…"); self.b_m_pic.clicked.connect(self.save_meteor_picture)
         self.m_persist = QtWidgets.QDoubleSpinBox(); self.m_persist.setRange(0, 30); self.m_persist.setValue(2); self.m_persist.setSuffix(" s")
@@ -2530,6 +2551,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.b_m_video.clicked.connect(lambda: self.run_timelapse(True))
         mf.addRow("Sensitivity", slider_row(self.m_sens, "{}")); mf.addRow("Min. streak", self.m_len); mf.addRow("Skip ground", self.m_ground)
         mf.addRow("", self.m_ignore); mf.addRow(self.b_find); mf.addRow(self.m_summary); mf.addRow(self.meteor_list)
+        mf.addRow(m_sel_row)
         mf.addRow(self.b_m_tick); mf.addRow(self.b_m_export); mf.addRow(self.b_m_pic)
         mf.addRow("Meteor brightness", self.m_boost); mf.addRow("Glow time", self.m_persist); mf.addRow("", self.m_mark); mf.addRow(self.b_m_video)
         mf.addRow(note("The video uses the speed, size and format chosen in the Timelapse tab."))
@@ -2611,7 +2633,8 @@ class MainWindow(QtWidgets.QMainWindow):
         tabs.addTab(scroll(sk), "🌌 Sky stack")
 
         create = QtWidgets.QGroupBox("2   Choose what to make")
-        cv_ = QtWidgets.QVBoxLayout(create); cv_.addWidget(tabs)
+        cv_ = QtWidgets.QVBoxLayout(create); cv_.addWidget(self.tool_heading); cv_.addWidget(tabs)
+        _update_tool_heading(0)
 
         self.queue_progress = CircularProgress()
         self.progress = QtWidgets.QProgressBar()
@@ -2896,22 +2919,39 @@ class MainWindow(QtWidgets.QMainWindow):
         def done(res):
             self.meteor_result = res
             ev = res["events"]
+            self.meteor_list.blockSignals(True)
             self.meteor_list.clear()
             for e in sorted(ev, key=lambda e: e["frame"]):
                 it = QtWidgets.QListWidgetItem(f"☄ Frame {e['frame'] + 1} · {os.path.basename(e['path'])} · {int(e['length'])} px")
                 it.setData(QtCore.Qt.UserRole, e)
+                it.setFlags(it.flags() | QtCore.Qt.ItemIsUserCheckable)
+                it.setCheckState(QtCore.Qt.Checked)          # all selected by default; untick false positives
                 self.meteor_list.addItem(it)
-            msg = f"Found {len(ev)} meteor(s)"
-            if res["rejected"]:
-                msg += f" · ignored {res['rejected']} plane/satellite streak(s)"
-            self.m_summary.setText(msg)
-            self.status.setText("☄ " + msg)
-            self.set_meteor_actions(len(ev) > 0)
+            self.meteor_list.blockSignals(False)
+            self.status.setText(f"☄ Found {len(ev)} meteor(s)" +
+                                (f" · ignored {res['rejected']} plane/satellite streak(s) automatically" if res["rejected"] else ""))
+            self.meteor_selection_changed()
             if not ev:
                 QtWidgets.QMessageBox.information(self, "No meteors found",
                     "Nothing found. Try raising Sensitivity or lowering Min. streak.")
         self.start(detect_meteors, done, sensitivity=self.m_sens.value(), min_length=self.m_len.value(),
                    ignore_satellites=self.m_ignore.isChecked(), ignore_bottom=self.m_ground.value() / 100.0)
+
+    def set_meteor_checks(self, on):
+        self.meteor_list.blockSignals(True)
+        for i in range(self.meteor_list.count()):
+            self.meteor_list.item(i).setCheckState(QtCore.Qt.Checked if on else QtCore.Qt.Unchecked)
+        self.meteor_list.blockSignals(False)
+        self.meteor_selection_changed()
+
+    def meteor_selection_changed(self, _item=None):
+        total = self.meteor_list.count()
+        sel = sum(1 for i in range(total) if self.meteor_list.item(i).checkState() == QtCore.Qt.Checked)
+        msg = f"{sel} of {total} meteor(s) selected" if total else "No search yet."
+        if self.meteor_result and self.meteor_result.get("rejected"):
+            msg += f" · {self.meteor_result['rejected']} plane/satellite streak(s) already ignored automatically"
+        self.m_summary.setText(msg)
+        self.set_meteor_actions(sel > 0)
 
     def show_meteor(self, cur, _prev):
         if cur is None or not self.meteor_result:
@@ -2929,7 +2969,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.status.setText(f"Cannot preview: {ex}")
 
     def meteor_events(self):
-        return self.meteor_result["events"] if self.meteor_result else []
+        """Only the meteors the user has ticked in the list (all ticked by default)."""
+        if not self.meteor_result:
+            return []
+        return [self.meteor_list.item(i).data(QtCore.Qt.UserRole) for i in range(self.meteor_list.count())
+               if self.meteor_list.item(i).checkState() == QtCore.Qt.Checked]
 
     def tick_meteor_frames(self):
         paths = {e["path"] for e in self.meteor_events()}
@@ -2939,11 +2983,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_count()
 
     def export_meteors(self):
+        if not self.meteor_events():
+            QtWidgets.QMessageBox.information(self, "Nothing selected",
+                "No meteors are ticked in the list. Tick at least one, or click Select all.")
+            return
         d = QtWidgets.QFileDialog.getExistingDirectory(self, "Choose folder for the meteor photos", self.default_out_dir)
         if d:
             self.start(export_meteor_frames, self.mark_saved, self.meteor_events(), d)
 
     def save_meteor_picture(self):
+        if not self.meteor_events():
+            QtWidgets.QMessageBox.information(self, "Nothing selected",
+                "No meteors are ticked in the list. Tick at least one, or click Select all.")
+            return
         out, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save meteors-only picture", self.default_path("meteors.png"), "PNG (*.png)")
         if not out:
             return
@@ -3311,7 +3363,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def run_timelapse(self, with_meteors=False):
         if with_meteors and not self.meteor_events():
-            QtWidgets.QMessageBox.information(self, "No meteors", "Click 'Find meteors' first.")
+            QtWidgets.QMessageBox.information(self, "Nothing selected",
+                "No meteors are ticked in the list. Run 'Find meteors', then tick at least one "
+                "(or click Select all) before rendering.")
             return
         if with_meteors and self.effect.currentIndex() == 3:
             QtWidgets.QMessageBox.information(self, "Not combinable",
